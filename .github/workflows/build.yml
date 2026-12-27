@@ -1,0 +1,36 @@
+name: Build all plugins
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build every zip
+        run: |
+          mkdir out
+          for z in *.zip; do
+            d="work/${z%.zip}"
+            mkdir -p "$d"
+            unzip -q "$z" -d "$d"
+            built=()
+            while read -r f; do
+              p=$(dirname "$f")
+              for b in "${built[@]}"; do [[ "$p/" == "$b/"* ]] && continue 2; done
+              built+=("$p")
+              if [ -f "$p/pom.xml" ]; then
+                (cd "$p" && mvn -B -q package) || echo "::warning::Failed: $z"
+              else
+                (cd "$p" && if [ -f gradlew ]; then bash gradlew build; else gradle build; fi) || echo "::warning::Failed: $z"
+              fi
+            done < <(find "$d" -name pom.xml -o -name 'build.gradle*' -o -name 'settings.gradle*' | awk -F/ '{print NF" "$0}' | sort -n | cut -d' ' -f2-)
+          done
+          find work \( -path '*/target/*.jar' -o -path '*/build/libs/*.jar' \) ! -name 'original-*' ! -name '*sources*' ! -name '*javadoc*' -exec cp {} out/ \;
+      - run: gh release create v${{ github.run_number }} out/*.jar --title "Plugins build ${{ github.run_number }}" --notes "All plugins"
+        env:
+          GH_TOKEN: ${{ github.token }}
